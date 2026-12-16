@@ -1,0 +1,5 @@
+student_id,laboratory_id,score,comment,status
+s002,lab_01,82.0,первая попытка,accepted
+s003,lab_01,96.0,отличное решение,accepted
+s004,lab_01,150.0,выход за диапазон,submitted
+s004,lab_01,68.0,зачтено со второй строки,submitted

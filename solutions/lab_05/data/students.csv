@@ -1,0 +1,5 @@
+student_id,full_name,group,is_active
+s002,Борис Волков,P3120,true
+s003,Дарья Орлова,P3121,true
+s 004,Некорректный ID,P3121,true
+s004,Илья Соколов,P3121,true
