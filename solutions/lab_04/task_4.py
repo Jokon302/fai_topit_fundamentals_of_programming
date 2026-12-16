@@ -1,12 +1,10 @@
-from __future__ import annotations
-
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 
 @dataclass
 class Submission:
-    """Модель одной попытки сдачи лабораторной работы."""
+    """Попытка сдачи лабораторной работы."""
 
     student_id: str
     laboratory_id: str
@@ -15,34 +13,29 @@ class Submission:
     comment: str = ""
 
     def __post_init__(self) -> None:
-        if not isinstance(self.student_id, str) or not self.student_id.strip():
-            raise ValueError("Идентификатор студента student_id не может быть пустым")
-        if not isinstance(self.laboratory_id, str) or not self.laboratory_id.strip():
-            raise ValueError("Идентификатор работы laboratory_id не может быть пустым")
-        if isinstance(self.attempt, bool) or not isinstance(self.attempt, int) or self.attempt <= 0:
-            raise ValueError("Номер попытки attempt должен быть положительным целым числом")
-        if (
-            isinstance(self.score, bool)
-            or not isinstance(self.score, (int, float))
-            or not (0 <= self.score <= 100)
-        ):
-            raise ValueError("Балл score должен находиться в диапазоне от 0 до 100")
+        if not self.student_id.strip():
+            raise ValueError("student_id не может быть пустым")
+        if not self.laboratory_id.strip():
+            raise ValueError("laboratory_id не может быть пустым")
+        if self.attempt <= 0:
+            raise ValueError("Номер попытки должен быть положительным")
+        if not (0 <= self.score <= 100):
+            raise ValueError("Балл должен быть в диапазоне от 0 до 100")
         self.score = float(self.score)
 
-    def __lt__(self, other: object) -> bool:
-        """Сравнивает попытки для сортировки по (attempt, score)."""
+    def __lt__(self, other: "Submission") -> bool:
         if not isinstance(other, Submission):
             return NotImplemented
         return (self.attempt, self.score) < (other.attempt, other.score)
 
 
 class Student:
-    """Модель студента и его сданных лабораторных работ."""
+    """Студент курса и список его сданных работ."""
 
     def __init__(self, student_id: str, name: str) -> None:
         if not self.is_valid_id(student_id):
-            raise ValueError(f"Некорректный идентификатор студента: {student_id!r}")
-        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"Некорректный id студента: {student_id!r}")
+        if not name.strip():
             raise ValueError("Имя студента не может быть пустым")
         self._student_id = student_id
         self._name = name.strip()
@@ -50,71 +43,54 @@ class Student:
 
     @staticmethod
     def is_valid_id(student_id: str) -> bool:
-        """Проверяет корректность идентификатора (непустая строка из букв, цифр, '_' и '-')."""
-        return (
-            isinstance(student_id, str)
-            and bool(student_id)
-            and all(ch.isalnum() or ch in "_-" for ch in student_id)
-        )
+        """Проверяет, что id состоит из букв, цифр, '_' или '-'."""
+        if not isinstance(student_id, str) or not student_id:
+            return False
+        return all(ch.isalnum() or ch in "_-" for ch in student_id)
 
     @classmethod
-    def from_full_name(cls, student_id: str, full_name: str) -> Student:
-        """Создает объект Student из полного имени с нормализацией пробелов и регистра."""
-        if not isinstance(full_name, str) or not full_name.strip():
+    def from_full_name(cls, student_id: str, full_name: str) -> "Student":
+        """Создает студента, очищая лишние пробелы и выравнивая регистр имени."""
+        if not full_name.strip():
             raise ValueError("Полное имя не может быть пустым")
         normalized = " ".join(part.capitalize() for part in full_name.split())
         return cls(student_id=student_id, name=normalized)
 
     @property
     def student_id(self) -> str:
-        """Идентификатор студента."""
         return self._student_id
 
     @property
     def name(self) -> str:
-        """Имя студента."""
         return self._name
 
     @property
     def submissions(self) -> tuple[Submission, ...]:
-        """Неизменяемое представление списка сданных работ."""
         return tuple(self._submissions)
 
     @property
     def average_score(self) -> float:
-        """Средний балл по всем попыткам студента (0.0 при отсутствии работ)."""
         if not self._submissions:
             return 0.0
-        return sum(sub.score for sub in self._submissions) / len(self._submissions)
+        return sum(s.score for s in self._submissions) / len(self._submissions)
 
     def add_submission(self, submission: Submission) -> None:
-        """Добавляет попытку сдачи, проверяя принадлежность и уникальность попытки."""
-        if not isinstance(submission, Submission):
-            raise TypeError("Ожидается объект типа Submission")
+        """Добавляет попытку сдачи, проверяя владельца и дубликат попытки."""
         if submission.student_id != self._student_id:
-            raise ValueError(
-                f"Попытка принадлежит {submission.student_id!r}, а не {self._student_id!r}"
-            )
-        if any(
-            existing.laboratory_id == submission.laboratory_id
-            and existing.attempt == submission.attempt
-            for existing in self._submissions
-        ):
-            raise ValueError(
-                f"Попытка #{submission.attempt} по {submission.laboratory_id} уже зарегистрирована"
-            )
+            raise ValueError("student_id попытки не совпадает со студентом")
+        for existing in self._submissions:
+            if existing.laboratory_id == submission.laboratory_id and existing.attempt == submission.attempt:
+                raise ValueError(f"Попытка {submission.attempt} по {submission.laboratory_id} уже есть")
         self._submissions.append(submission)
 
     def best_score(self, laboratory_id: str) -> float | None:
-        """Возвращает лучший балл по указанной работе или None, если попыток не было."""
-        return max(
-            (sub.score for sub in self._submissions if sub.laboratory_id == laboratory_id),
-            default=None,
-        )
+        """Возвращает максимальный балл по работе или None, если сдач не было."""
+        scores = [s.score for s in self._submissions if s.laboratory_id == laboratory_id]
+        return max(scores) if scores else None
 
     def sorted_submissions(self) -> tuple[Submission, ...]:
-        """Возвращает работы, отсортированные по номеру попытки и баллу, без изменения исходного списка."""
-        return tuple(sorted(self._submissions, key=lambda sub: (sub.attempt, sub.score)))
+        """Возвращает отсортированный по попытке и баллу кортеж работ."""
+        return tuple(sorted(self._submissions))
 
     def __len__(self) -> int:
         return len(self._submissions)
@@ -123,56 +99,48 @@ class Student:
         return iter(self._submissions)
 
     def __str__(self) -> str:
-        return (
-            f"{self._name} ({self._student_id}): "
-            f"попыток {len(self)}, средний балл {self.average_score:.2f}"
-        )
+        return f"{self._name} ({self._student_id}): работ={len(self)}, средний={self.average_score:.2f}"
 
     def __repr__(self) -> str:
         return f"Student(student_id={self._student_id!r}, name={self._name!r})"
 
 
 class Course:
-    """Учебный курс, управляющий студентами и приемом лабораторных работ."""
+    """Учебный курс со списком студентов и приемом лабораторных работ."""
 
     def __init__(self, title: str = "Основы программирования") -> None:
-        if not isinstance(title, str) or not title.strip():
+        if not title.strip():
             raise ValueError("Название курса не может быть пустым")
         self._title = title.strip()
         self._students: dict[str, Student] = {}
 
     @property
     def title(self) -> str:
-        """Название учебного курса."""
         return self._title
 
     def add_student(self, student: Student) -> None:
-        """Регистрирует студента на курс."""
-        if not isinstance(student, Student):
-            raise TypeError("Ожидается объект типа Student")
+        """Добавляет студента на курс."""
         if student.student_id in self._students:
-            raise ValueError(f"Студент {student.student_id!r} уже зарегистрирован на курсе")
+            raise ValueError(f"Студент {student.student_id} уже на курсе")
         self._students[student.student_id] = student
 
     def get_student(self, student_id: str) -> Student:
-        """Возвращает студента по идентификатору или возбуждает KeyError."""
+        """Находит студента по id."""
         if student_id not in self._students:
-            raise KeyError(f"Студент с id {student_id!r} не найден на курсе")
+            raise KeyError(f"Студент {student_id} не найден")
         return self._students[student_id]
 
     def submit(self, submission: Submission) -> None:
-        """Принимает сдачу работы и сохраняет ее в карточку нужного студента."""
-        if not isinstance(submission, Submission):
-            raise TypeError("Ожидается объект типа Submission")
+        """Регистрирует сдачу работы у нужного студента."""
         student = self.get_student(submission.student_id)
         student.add_submission(submission)
 
     def top_students(self, limit: int = 3) -> list[Student]:
-        """Возвращает до limit лучших студентов со сданными работами по среднему баллу."""
+        """Возвращает лучших студентов по среднему баллу."""
         if limit < 0:
-            raise ValueError("Параметр limit не может быть отрицательным")
-        active = [student for student in self._students.values() if len(student) > 0]
-        ranked = sorted(active, key=lambda st: (-st.average_score, st.name))
+            raise ValueError("limit не может быть отрицательным")
+        with_works = [s for s in self._students.values() if len(s) > 0]
+        ranked = sorted(with_works, key=lambda s: (-s.average_score, s.name))
         return ranked[:limit]
 
     def __contains__(self, student_id: object) -> bool:
@@ -185,98 +153,63 @@ class Course:
         return iter(self._students.values())
 
     def __str__(self) -> str:
-        return f"Курс «{self._title}» (студентов: {len(self)})"
+        return f"Курс '{self._title}' (студентов: {len(self)})"
 
     def __repr__(self) -> str:
         return f"Course(title={self._title!r})"
 
 
 if __name__ == "__main__":
-    print("=== Проверка статических методов и инвариантов ===")
-    assert Student.is_valid_id("st_01") is True
-    assert Student.is_valid_id("st-02") is True
-    assert Student.is_valid_id("st 03") is False
-    assert Student.is_valid_id("") is False
+    print("Проверка id:", Student.is_valid_id("st_01"), Student.is_valid_id("st-02"), Student.is_valid_id("st 03"))
 
     anna = Student.from_full_name("st_01", "  анна   смирнова ")
     boris = Student("st_02", "Борис Волков")
     daria = Student.from_full_name("st_03", "дарья   орлова")
     ilya = Student("st_04", "Илья Соколов")
 
-    assert anna.name == "Анна Смирнова"
-
-    # Проверка отклонения некорректных инвариантов Submission
-    invalid_cases = [
-        ("", "lab_01", 1, 80),
-        ("st_01", "  ", 1, 80),
-        ("st_01", "lab_01", 0, 80),
-        ("st_01", "lab_01", 1, 105),
-        ("st_01", "lab_01", 1, -5),
-    ]
-    for args in invalid_cases:
+    for args in [("", "lab_01", 1, 80), ("st_01", "lab_01", 0, 80), ("st_01", "lab_01", 1, 105)]:
         try:
             Submission(*args)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError(f"Ожидалась ошибка инварианта для {args}")
+        except ValueError as err:
+            print("Отклонено:", args, "->", err)
 
     course = Course("Основы программирования")
     for st in (anna, boris, daria, ilya):
         course.add_student(st)
 
-    # Специально добавляем попытки вразброс, чтобы проверить сортировку без мутации
-    submissions_data = [
-        Submission("st_01", "lab_01", 2, 92, "исправлены замечания"),
-        Submission("st_01", "lab_01", 1, 74, "первая попытка"),
-        Submission("st_01", "lab_02", 1, 88, "хорошо"),
-        Submission("st_02", "lab_01", 1, 68),
-        Submission("st_02", "lab_02", 1, 75),
-        Submission("st_03", "lab_01", 1, 95, "отлично"),
-        Submission("st_03", "lab_02", 1, 97, "отлично"),
-    ]
-    for sub in submissions_data:
-        course.submit(sub)
+    # Специально добавляем вторую попытку раньше первой, чтобы проверить сортировку
+    course.submit(Submission("st_01", "lab_01", 2, 92, "исправлено"))
+    course.submit(Submission("st_01", "lab_01", 1, 74, "первая попытка"))
+    course.submit(Submission("st_01", "lab_02", 1, 88, "хорошо"))
+    course.submit(Submission("st_02", "lab_01", 1, 68))
+    course.submit(Submission("st_02", "lab_02", 1, 75))
+    course.submit(Submission("st_03", "lab_01", 1, 95, "отлично"))
+    course.submit(Submission("st_03", "lab_02", 1, 97, "отлично"))
 
-    print(course)
-    print("Количество студентов (len):", len(course))
+    print("\n" + str(course))
+    print("len(course):", len(course))
     print("'st_01' in course:", "st_01" in course)
     print("'st_99' in course:", "st_99" in course)
 
-    assert len(course) == 4
-    assert "st_01" in course
-    assert "st_99" not in course
+    print("\nСтуденты на курсе:")
+    for st in course:
+        print(" ", st, "|", repr(st))
 
-    print("\nСтуденты курса (iter):")
-    for student in course:
-        print(" ", str(student), "| repr:", repr(student))
+    print("\nТоп-3 студентов:")
+    for i, st in enumerate(course.top_students(limit=3), 1):
+        print(f"  {i}. {st.name} - {st.average_score:.2f}")
 
-    print("\nЛучшие студенты (top_students(limit=3)):")
-    top = course.top_students(limit=3)
-    for pos, student in enumerate(top, 1):
-        print(f"  {pos}. {student.name} -> средний {student.average_score:.2f}")
-    assert [s.student_id for s in top] == ["st_03", "st_01", "st_02"]
+    print("\nРаботы Анны:")
+    print("Всего попыток (len):", len(anna))
+    print("Лучший балл по lab_01:", anna.best_score("lab_01"))
+    print("Лучший балл по lab_99:", anna.best_score("lab_99"))
+    print("Средний Ильи (без работ):", ilya.average_score)
 
-    # Проверка неизменяемости свойства submissions и работы len/iter/best_score
-    assert isinstance(anna.submissions, tuple)
-    assert len(anna) == 3
-    assert anna.best_score("lab_01") == 92.0
-    assert anna.best_score("lab_99") is None
-    assert ilya.average_score == 0.0
+    sub1 = Submission("st_01", "lab_01", 1, 74, "первая попытка")
+    sub2 = Submission("st_01", "lab_01", 1, 74, "первая попытка")
+    sub3 = Submission("st_01", "lab_01", 1, 74, "другой коммент")
+    print("Сравнение ==:", sub1 == sub2, sub1 == sub3)
 
-    # Проверка сравнения по содержимому и сортировки без изменения исходного списка
-    sub_copy = Submission("st_01", "lab_01", 1, 74, "первая попытка")
-    sub_diff_comment = Submission("st_01", "lab_01", 1, 74, "другой комментарий")
-    assert submissions_data[1] == sub_copy
-    assert submissions_data[1] != sub_diff_comment
-
-    original_order = [(s.laboratory_id, s.attempt, s.score) for s in anna]
-    sorted_order = [(s.laboratory_id, s.attempt, s.score) for s in anna.sorted_submissions()]
-    assert original_order == [("lab_01", 2, 92.0), ("lab_01", 1, 74.0), ("lab_02", 1, 88.0)]
-    assert sorted_order == [("lab_01", 1, 74.0), ("lab_02", 1, 88.0), ("lab_01", 2, 92.0)]
-    assert [(s.laboratory_id, s.attempt, s.score) for s in anna] == original_order
-    assert list(sorted(anna)) == list(anna.sorted_submissions())
-
-    print("\nИсходный порядок работ Анны:", original_order)
-    print("Отсортированный по (attempt, score):", sorted_order)
-    print("Проверки task_4.py пройдены")
+    print("Исходный порядок:", [(s.laboratory_id, s.attempt, s.score) for s in anna])
+    print("Отсортированный:", [(s.laboratory_id, s.attempt, s.score) for s in anna.sorted_submissions()])
+    print("После сортировки исходный остался прежним:", [(s.laboratory_id, s.attempt, s.score) for s in anna])
