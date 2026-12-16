@@ -101,7 +101,7 @@ def test_search_and_deactivation():
     assert service.get_student("s001").is_active is False
     assert len(service.course.student_submissions("s001")) == 1
     assert [s.student_id for s in service.search_students("СМИР")] == ["s001"]
-    assert [l.laboratory_id for l in service.search_labs("MEMORY")] == ["lab_02"]
+    assert [lab.laboratory_id for lab in service.search_labs("MEMORY")] == ["lab_02"]
 
     with pytest.raises(NotFoundError):
         service.get_student("unknown")

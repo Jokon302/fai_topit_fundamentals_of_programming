@@ -1,11 +1,8 @@
-"""Модели предметной области CourseTracker и проверка их инвариантов."""
-
-from __future__ import annotations
+"""Модели предметной области CourseTracker и проверка инвариантов."""
 
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any
 
 from course_tracker.exceptions import DuplicateError, NotFoundError, ValidationError
 
@@ -13,28 +10,24 @@ VALID_SUBMISSION_STATUSES = frozenset({"submitted", "accepted", "rejected"})
 
 
 def _validate_identifier(value: str, field_name: str) -> str:
-    """Проверяет, что идентификатор является непустой строкой без пробелов."""
-    if not isinstance(value, str) or not value:
+    if not value:
         raise ValidationError(f"{field_name} не может быть пустым")
     if any(ch.isspace() for ch in value):
-        raise ValidationError(f"{field_name} не должен содержать пробельные символы: {value!r}")
+        raise ValidationError(f"{field_name} не должен содержать пробелы: {value!r}")
     return value
 
 
 def _validate_non_empty_text(value: str, field_name: str) -> str:
-    """Проверяет непустую строку и очищает крайние пробелы."""
-    if not isinstance(value, str) or not value.strip():
+    if not value or not value.strip():
         raise ValidationError(f"{field_name} не может быть пустым")
     return value.strip()
 
 
-def normalize_tags(tags: set[str] | frozenset[str] | list[str] | tuple[str, ...]) -> frozenset[str]:
-    """Приводит теги к множеству уникальных непустых строк в нижнем регистре."""
-    cleaned: set[str] = set()
+def normalize_tags(tags) -> frozenset[str]:
+    """Очищает теги, переводит в нижний регистр и убирает повторы."""
+    cleaned = set()
     for raw_tag in tags:
-        if not isinstance(raw_tag, str):
-            raise ValidationError("Тег должен быть строкой")
-        tag = raw_tag.strip().lower()
+        tag = str(raw_tag).strip().lower()
         if tag:
             cleaned.add(tag)
     return frozenset(cleaned)
@@ -42,7 +35,7 @@ def normalize_tags(tags: set[str] | frozenset[str] | list[str] | tuple[str, ...]
 
 @dataclass
 class Student:
-    """Модель студента учебного курса."""
+    """Студент учебного курса."""
 
     student_id: str
     full_name: str
@@ -54,20 +47,16 @@ class Student:
         self.student_id = _validate_identifier(self.student_id, "Идентификатор студента")
         self.full_name = _validate_non_empty_text(self.full_name, "Полное имя студента")
         self.group = _validate_non_empty_text(self.group, "Учебная группа")
-        if not isinstance(self.registered_at, datetime):
-            raise ValidationError("Дата регистрации должна быть объектом datetime")
         self.is_active = bool(self.is_active)
 
     def activate(self) -> None:
-        """Переводит студента в активное состояние."""
         self.is_active = True
 
     def deactivate(self) -> None:
-        """Деактивирует студента без удаления его истории сдач."""
         self.is_active = False
 
-    def to_dict(self) -> dict[str, Any]:
-        """Сериализует студента в словарь для JSON-хранилища."""
+    def to_dict(self) -> dict:
+        """Сериализует студента в словарь для JSON."""
         return {
             "student_id": self.student_id,
             "full_name": self.full_name,
@@ -77,20 +66,20 @@ class Student:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Student:
-        """Восстанавливает студента из словаря."""
+    def from_dict(cls, data: dict) -> "Student":
+        """Создает студента из словаря."""
         return cls(
-            student_id=str(data["student_id"]),
-            full_name=str(data["full_name"]),
-            group=str(data["group"]),
-            registered_at=datetime.fromisoformat(str(data["registered_at"])),
+            student_id=data["student_id"],
+            full_name=data["full_name"],
+            group=data["group"],
+            registered_at=datetime.fromisoformat(data["registered_at"]),
             is_active=bool(data.get("is_active", True)),
         )
 
 
 @dataclass
 class LaboratoryWork:
-    """Модель лабораторной работы учебного курса."""
+    """Лабораторная работа учебного курса."""
 
     laboratory_id: str
     title: str
@@ -102,21 +91,13 @@ class LaboratoryWork:
     def __post_init__(self) -> None:
         self.laboratory_id = _validate_identifier(self.laboratory_id, "Идентификатор работы")
         self.title = _validate_non_empty_text(self.title, "Название лабораторной работы")
-        if not isinstance(self.description, str):
-            raise ValidationError("Описание работы должно быть строкой")
         self.description = self.description.strip()
-        if (
-            isinstance(self.max_score, bool)
-            or not isinstance(self.max_score, (int, float))
-            or self.max_score <= 0
-        ):
-            raise ValidationError("Максимальный балл должен быть положительным числом")
+        if self.max_score <= 0:
+            raise ValidationError("Максимальный балл должен быть больше 0")
         self.max_score = float(self.max_score)
-        if self.deadline is not None and not isinstance(self.deadline, date):
-            raise ValidationError("Дедлайн должен быть объектом date или None")
         self.tags = normalize_tags(self.tags)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict:
         """Сериализует лабораторную работу в словарь."""
         return {
             "laboratory_id": self.laboratory_id,
@@ -128,14 +109,14 @@ class LaboratoryWork:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> LaboratoryWork:
-        """Восстанавливает лабораторную работу из словаря."""
+    def from_dict(cls, data: dict) -> "LaboratoryWork":
+        """Создает лабораторную работу из словаря."""
         raw_deadline = data.get("deadline")
-        parsed_deadline = date.fromisoformat(str(raw_deadline)) if raw_deadline else None
+        parsed_deadline = date.fromisoformat(raw_deadline) if raw_deadline else None
         return cls(
-            laboratory_id=str(data["laboratory_id"]),
-            title=str(data["title"]),
-            description=str(data.get("description", "")),
+            laboratory_id=data["laboratory_id"],
+            title=data["title"],
+            description=data.get("description", ""),
             max_score=float(data.get("max_score", 100.0)),
             deadline=parsed_deadline,
             tags=normalize_tags(data.get("tags", ())),
@@ -144,7 +125,7 @@ class LaboratoryWork:
 
 @dataclass
 class Submission:
-    """Модель одной попытки сдачи лабораторной работы."""
+    """Одна попытка сдачи лабораторной работы."""
 
     student_id: str
     laboratory_id: str
@@ -158,45 +139,27 @@ class Submission:
     def __post_init__(self) -> None:
         self.student_id = _validate_identifier(self.student_id, "Идентификатор студента")
         self.laboratory_id = _validate_identifier(self.laboratory_id, "Идентификатор работы")
-        if isinstance(self.attempt, bool) or not isinstance(self.attempt, int) or self.attempt <= 0:
-            raise ValidationError("Номер попытки должен быть положительным целым числом")
-        if (
-            isinstance(self.max_score, bool)
-            or not isinstance(self.max_score, (int, float))
-            or self.max_score <= 0
-        ):
-            raise ValidationError("Верхняя граница результата должна быть положительной")
+        if self.attempt <= 0:
+            raise ValidationError("Номер попытки должен быть положительным")
+        if self.max_score <= 0:
+            raise ValidationError("Максимальный балл должен быть больше 0")
         self.max_score = float(self.max_score)
-        if (
-            isinstance(self.score, bool)
-            or not isinstance(self.score, (int, float))
-            or not (0 <= self.score <= self.max_score)
-        ):
-            raise ValidationError(
-                f"Результат {self.score} вне допустимого диапазона [0, {self.max_score}]"
-            )
+        if not (0 <= self.score <= self.max_score):
+            raise ValidationError(f"Результат {self.score} вне диапазона [0, {self.max_score}]")
         self.score = float(self.score)
-        if not isinstance(self.submitted_at, datetime):
-            raise ValidationError("Время сдачи должно быть объектом datetime")
-        if not isinstance(self.comment, str):
-            raise ValidationError("Комментарий должен быть строкой")
         self.comment = self.comment.strip()
         if self.status not in VALID_SUBMISSION_STATUSES:
-            raise ValidationError(
-                f"Недопустимый статус попытки: {self.status!r}"
-            )
+            raise ValidationError(f"Некорректный статус попытки: {self.status!r}")
 
     def accept(self) -> None:
-        """Помечает попытку как принятую."""
         self.status = "accepted"
 
     def reject(self, reason: str = "") -> None:
-        """Отклоняет попытку и при необходимости обновляет комментарий."""
         self.status = "rejected"
         if reason.strip():
             self.comment = reason.strip()
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict:
         """Сериализует попытку сдачи в словарь."""
         return {
             "student_id": self.student_id,
@@ -210,22 +173,22 @@ class Submission:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Submission:
-        """Восстанавливает попытку сдачи из словаря."""
+    def from_dict(cls, data: dict) -> "Submission":
+        """Создает попытку сдачи из словаря."""
         return cls(
-            student_id=str(data["student_id"]),
-            laboratory_id=str(data["laboratory_id"]),
+            student_id=data["student_id"],
+            laboratory_id=data["laboratory_id"],
             attempt=int(data["attempt"]),
             score=float(data["score"]),
-            submitted_at=datetime.fromisoformat(str(data["submitted_at"])),
-            comment=str(data.get("comment", "")),
-            status=str(data.get("status", "submitted")),
+            submitted_at=datetime.fromisoformat(data["submitted_at"]),
+            comment=data.get("comment", ""),
+            status=data.get("status", "submitted"),
             max_score=float(data.get("max_score", 100.0)),
         )
 
 
 class Course:
-    """Учебный курс, объединяющий студентов, лабораторные работы и попытки сдачи."""
+    """Учебный курс: хранит студентов, работы и попытки сдачи."""
 
     def __init__(self, title: str = "Основы программирования") -> None:
         self._title = _validate_non_empty_text(title, "Название курса")
@@ -235,56 +198,48 @@ class Course:
 
     @property
     def title(self) -> str:
-        """Название учебного курса."""
         return self._title
 
     @property
     def students(self) -> dict[str, Student]:
-        """Копия словаря студентов, защищающая внутренний контейнер."""
         return dict(self._students)
 
     @property
     def labs(self) -> dict[str, LaboratoryWork]:
-        """Копия словаря лабораторных работ."""
         return dict(self._labs)
 
     @property
     def submissions(self) -> tuple[Submission, ...]:
-        """Неизменяемое представление всех попыток сдачи."""
         return tuple(self._submissions)
 
     def add_student(self, student: Student) -> Student:
         """Регистрирует нового студента в курсе."""
         if student.student_id in self._students:
-            raise DuplicateError(
-                f"Студент с идентификатором {student.student_id!r} уже зарегистрирован"
-            )
+            raise DuplicateError(f"Студент {student.student_id!r} уже зарегистрирован")
         self._students[student.student_id] = student
         return student
 
     def get_student(self, student_id: str) -> Student:
-        """Возвращает студента по идентификатору или возбуждает NotFoundError."""
+        """Возвращает студента по id или выбрасывает NotFoundError."""
         if student_id not in self._students:
             raise NotFoundError(f"Студент {student_id!r} не найден")
         return self._students[student_id]
 
     def add_lab(self, lab: LaboratoryWork) -> LaboratoryWork:
-        """Добавляет новую лабораторную работу в курс."""
+        """Добавляет лабораторную работу в курс."""
         if lab.laboratory_id in self._labs:
-            raise DuplicateError(
-                f"Лабораторная работа {lab.laboratory_id!r} уже существует"
-            )
+            raise DuplicateError(f"Лабораторная работа {lab.laboratory_id!r} уже существует")
         self._labs[lab.laboratory_id] = lab
         return lab
 
     def get_lab(self, laboratory_id: str) -> LaboratoryWork:
-        """Возвращает лабораторную работу по идентификатору или возбуждает NotFoundError."""
+        """Возвращает лабораторную работу по id или выбрасывает NotFoundError."""
         if laboratory_id not in self._labs:
             raise NotFoundError(f"Лабораторная работа {laboratory_id!r} не найдена")
         return self._labs[laboratory_id]
 
     def next_attempt_number(self, student_id: str, laboratory_id: str) -> int:
-        """Вычисляет номер следующей попытки для пары (student_id, laboratory_id)."""
+        """Определяет номер следующей попытки для студента и работы."""
         existing = [
             sub.attempt
             for sub in self._submissions
@@ -301,7 +256,7 @@ class Course:
         status: str = "submitted",
         submitted_at: datetime | None = None,
     ) -> Submission:
-        """Регистрирует новую попытку сдачи, проверяя существование студента и работы."""
+        """Сохраняет новую попытку сдачи, проверяя студента и работу."""
         self.get_student(student_id)
         lab = self.get_lab(laboratory_id)
         attempt = self.next_attempt_number(student_id, laboratory_id)
@@ -318,10 +273,8 @@ class Course:
         self._submissions.append(submission)
         return submission
 
-    def find_submission(
-        self, student_id: str, laboratory_id: str, attempt: int
-    ) -> Submission:
-        """Находит конкретную попытку по студенту, работе и номеру попытки."""
+    def find_submission(self, student_id: str, laboratory_id: str, attempt: int) -> Submission:
+        """Ищет попытку по студенту, работе и номеру попытки."""
         self.get_student(student_id)
         self.get_lab(laboratory_id)
         for sub in self._submissions:
@@ -332,48 +285,42 @@ class Course:
             ):
                 return sub
         raise NotFoundError(
-            f"Попытка #{attempt} для студента {student_id!r} по работе {laboratory_id!r} не найдена"
+            f"Попытка #{attempt} для {student_id!r} по работе {laboratory_id!r} не найдена"
         )
 
     def student_submissions(self, student_id: str) -> list[Submission]:
-        """Возвращает список попыток указанного студента."""
+        """Возвращает список попыток выбранного студента."""
         self.get_student(student_id)
         return [sub for sub in self._submissions if sub.student_id == student_id]
 
     def best_score(self, student_id: str, laboratory_id: str) -> float | None:
-        """Возвращает лучший балл студента по указанной лабораторной работе."""
+        """Возвращает лучший балл студента по указанной работе."""
         self.get_student(student_id)
         self.get_lab(laboratory_id)
-        return max(
-            (
-                sub.score
-                for sub in self._submissions
-                if sub.student_id == student_id and sub.laboratory_id == laboratory_id
-            ),
-            default=None,
-        )
+        scores = [
+            sub.score
+            for sub in self._submissions
+            if sub.student_id == student_id and sub.laboratory_id == laboratory_id
+        ]
+        return max(scores) if scores else None
 
     def student_average_score(self, student_id: str) -> float:
-        """Возвращает средний балл студента по всем его попыткам (0.0 при отсутствии сдач)."""
+        """Считает средний балл по всем попыткам студента."""
         subs = self.student_submissions(student_id)
         if not subs:
             return 0.0
         return sum(sub.score for sub in subs) / len(subs)
 
     def missing_labs(self, student_id: str) -> list[LaboratoryWork]:
-        """Возвращает список лабораторных работ, по которым у студента еще нет ни одной попытки."""
+        """Возвращает работы, по которым у студента еще нет сдач."""
         self.get_student(student_id)
         submitted_ids = {
             sub.laboratory_id for sub in self._submissions if sub.student_id == student_id
         }
-        return [
-            lab
-            for lab_id, lab in self._labs.items()
-            if lab_id not in submitted_ids
-        ]
+        return [lab for lab_id, lab in self._labs.items() if lab_id not in submitted_ids]
 
-    def to_dict(self) -> dict[str, Any]:
-        """Сериализует полное состояние курса в словарь."""
+    def to_dict(self) -> dict:
+        """Сериализует весь курс в словарь."""
         return {
             "title": self._title,
             "students": [st.to_dict() for st in self._students.values()],
@@ -382,9 +329,9 @@ class Course:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Course:
-        """Восстанавливает курс из словаря с валидацией всех сущностей."""
-        course = cls(title=str(data.get("title", "Основы программирования")))
+    def from_dict(cls, data: dict) -> "Course":
+        """Восстанавливает курс из словаря."""
+        course = cls(title=data.get("title", "Основы программирования"))
         for st_data in data.get("students", []):
             course.add_student(Student.from_dict(st_data))
         for lab_data in data.get("labs", []):
@@ -395,7 +342,7 @@ class Course:
             lab = course.get_lab(sub.laboratory_id)
             if sub.score > lab.max_score:
                 raise ValidationError(
-                    f"Результат {sub.score} превышает максимум {lab.max_score} для {lab.laboratory_id}"
+                    f"Результат {sub.score} больше максимума {lab.max_score} для {lab.laboratory_id}"
                 )
             course._submissions.append(sub)
         return course
@@ -411,7 +358,7 @@ class Course:
 
     def __str__(self) -> str:
         return (
-            f"Курс «{self._title}» (студентов: {len(self._students)}, "
+            f"Курс '{self._title}' (студентов: {len(self._students)}, "
             f"работ: {len(self._labs)}, попыток: {len(self._submissions)})"
         )
 

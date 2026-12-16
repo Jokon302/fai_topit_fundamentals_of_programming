@@ -1,5 +1,5 @@
-# Отчёт по лабораторной работе №5
-**Итоговое консольное приложение «CourseTracker»**
+# Отчет по лабораторной работе №5
+**Итоговое консольное приложение "CourseTracker"**
 
 Среда: Python 3.15.0, Windows
 
@@ -17,8 +17,8 @@ classDiagram
         +group: str
         +registered_at: datetime
         +is_active: bool
-        +activate() None
-        +deactivate() None
+        +activate()
+        +deactivate()
     }
 
     class LaboratoryWork {
@@ -27,7 +27,7 @@ classDiagram
         +description: str
         +max_score: float
         +deadline: date | None
-        +tags: frozenset~str~
+        +tags: frozenset
     }
 
     class Submission {
@@ -38,23 +38,23 @@ classDiagram
         +submitted_at: datetime
         +comment: str
         +status: str
-        +accept() None
-        +reject(reason: str) None
+        +accept()
+        +reject(reason: str)
     }
 
     class Course {
         -_title: str
-        -_students: dict~str, Student~
-        -_labs: dict~str, LaboratoryWork~
-        -_submissions: list~Submission~
+        -_students: dict
+        -_labs: dict
+        -_submissions: list
         +add_student(student: Student) Student
         +add_lab(lab: LaboratoryWork) LaboratoryWork
         +record_submission(...) Submission
         +best_score(student_id, lab_id) float | None
-        +missing_labs(student_id) list~LaboratoryWork~
+        +missing_labs(student_id) list
         +__len__() int
         +__contains__(student_id) bool
-        +__iter__() Iterator~Student~
+        +__iter__() Iterator
     }
 
     class SubmissionHistoryView {
@@ -64,7 +64,7 @@ classDiagram
     }
 
     class SubmissionHistoryIterator {
-        -_submissions: tuple~Submission~
+        -_submissions: tuple
         -_index: int
         +__iter__() SubmissionHistoryIterator
         +__next__() Submission
@@ -72,12 +72,12 @@ classDiagram
 
     class CourseService {
         -_course: Course
-        -_undo_stack: list~Course~
+        -_undo_stack: list
         -_manual_snapshot: Course | None
-        +transaction() Iterator~Course~
-        +create_snapshot() None
-        +restore_snapshot() None
-        +undo() None
+        +transaction() Iterator
+        +create_snapshot()
+        +restore_snapshot()
+        +undo()
         +student_report(student_id) dict
         +group_report() dict
         +memory_profile() dict
@@ -96,7 +96,7 @@ classDiagram
     SubmissionHistoryView --> Course : читает
     SubmissionHistoryView ..> SubmissionHistoryIterator : создает
     CourseService "1" *-- "1" Course : управляет
-    CourseTrackerCLI --> CourseService : делегирует
+    CourseTrackerCLI --> CourseService : вызывает
 ```
 
 ### Диаграмма зависимостей модулей
@@ -118,25 +118,25 @@ flowchart LR
     MODELS --> EXC
 ```
 
-Граница ответственности: `cli.py` отвечает только за разбор ввода (`split_command_line` на базе `shlex`), форматирование текста ответа и перехват `CourseTrackerError`; все вычисления, инварианты, транзакции и работа с диском сосредоточены в `services.py`, `models.py`, `iterators.py` и `storage.py`.
+`cli.py` отвечает только за чтение строк (`split_command_line`), печать ответа и перехват `CourseTrackerError`. Вся работа с данными, инвариантами, откатами и файлами вынесена в `services.py`, `models.py`, `iterators.py` и `storage.py`.
 
 ---
 
 ## 2. Коллекции и алгоритмы
 
-### Обоснование выбора коллекций
+### Выбор коллекций
 
 | Где используется | Коллекция | Почему выбрана |
 |---|---|---|
-| `Course._students`, `Course._labs` | `dict[str, Student]`, `dict[str, LaboratoryWork]` | Поиск по уникальному идентификатору и проверка дублей работают за `O(1)` в среднем; порядок регистрации сохраняется. |
-| `Course._submissions` | `list[Submission]` | Сохраняет хронологию поступлений попыток за `O(1)` амортизированно на `append`, допускает простой срез и индексацию в `SubmissionHistoryIterator`. |
-| `LaboratoryWork.tags` | `frozenset[str]` | Автоматически исключает дубликаты после нормализации в нижний регистр, дает быструю проверку принадлежности и защищает набор тегов от внешнего изменения. |
-| `Course.submissions`, свойства выдачи | `tuple`, `dict(...)` копия | Предотвращает неконтролируемую мутацию внутренних структур из внешнего кода. |
-| `CourseService._undo_stack` | `list[Course]` | Поведение стека LIFO: добавление снимка `append()` и откат `pop()` за `O(1)`. |
+| `Course._students`, `Course._labs` | `dict` | Поиск по id и проверка на дубликат работают за `O(1)` в среднем, порядок добавления сохраняется. |
+| `Course._submissions` | `list` | Хранит попытки в порядке сдачи, добавление в конец занимает `O(1)` амортизированно, удобно обходить по индексу в итераторе. |
+| `LaboratoryWork.tags` | `frozenset` | Убирает повторы тегов после приведения к нижнему регистру, дает быструю проверку `in` и не дает менять теги снаружи. |
+| `Course.submissions`, свойства выдачи | `tuple`, копия `dict` | Внешний код не может случайно поменять внутренние коллекции в обход методов курса. |
+| `CourseService._undo_stack` | `list` | Работает как стек: сохранение через `append()` и откат через `pop()` идут за `O(1)`. |
 
 ### Псевдокод и сложность двух алгоритмов
 
-**Алгоритм 1: формирование списка несданных работ (`Course.missing_labs`)**
+**Алгоритм 1: поиск несданных работ (`Course.missing_labs`)**
 ```text
 функция missing_labs(student_id):
     проверить существование student_id
@@ -150,8 +150,8 @@ flowchart LR
             добавить lab в result
     вернуть result
 ```
-- **Время:** `O(P + L)`, где `P` — общее число попыток в курсе, `L` — количество лабораторных работ (проверка `lab_id not in submitted_ids` по множеству занимает `O(1)` в среднем).
-- **Дополнительная память:** `O(L)` для множества `submitted_ids` и итогового списка.
+- **Время:** `O(P + L)`, где `P` - общее число попыток в курсе, `L` - число лабораторных работ (проверка `not in submitted_ids` по множеству идет за `O(1)`).
+- **Память:** `O(L)` под множество `submitted_ids` и итоговый список.
 
 **Алгоритм 2: рейтинг студентов (`CourseService.top_students`)**
 ```text
@@ -167,16 +167,16 @@ flowchart LR
     отсортировать scored по (-best_avg, -mean_all, student_id)
     вернуть первые limit пар (student, round(best_avg, 2))
 ```
-- **Время:** `O(S * (P + L) + S log S)`, где `S` — число студентов, `P` — число попыток, `L` — число работ; сортировка Timsort занимает `O(S log S)`.
-- **Дополнительная память:** `O(S)` под список `scored`.
+- **Время:** `O(S * (P + L) + S log S)`, где `S` - число студентов, `P` - число попыток, `L` - число работ.
+- **Память:** `O(S)` под список `scored`.
 
 ---
 
-## 3. Ссылочная модель, снимки и память
+## 3. Ссылки, снимки и память
 
 ### Схема ссылок текущего состояния и снимка
 
-При вызове `snapshot create` и внутри контекстного менеджера `transaction()` используется `copy.deepcopy(self._course)`:
+При `snapshot create` и внутри `transaction()` создается полная копия курса через `copy.deepcopy(self._course)`:
 
 ```text
 self._course ──► [Course #1]
@@ -190,29 +190,29 @@ self._manual_snapshot ──► [Course #2]  (после copy.deepcopy)
                             └── _submissions ──► [ [Submission #2], ... ]
 ```
 
-Обе ветки графа объектов полностью независимы в памяти: изменение статуса попытки, деактивация студента или добавление новых записей в `self._course` не затрагивают объекты внутри `self._manual_snapshot`. При `restore_snapshot()` в `self._course` помещается ещё одна глубокая копия `copy.deepcopy(self._manual_snapshot)`, чтобы повторный откат к снимку оставался корректным.
+Обе ветки в памяти не пересекаются: если изменить статус попытки, деактивировать студента или добавить новую запись в `self._course`, объекты внутри `self._manual_snapshot` не трогаются. В `restore_snapshot()` тоже берется новая копия снимка, чтобы к нему можно было вернуться повторно.
 
-### Сравнение памяти списка и генератора (`memory` и `memory profile`)
+### Замеры памяти (`memory` и `memory profile`)
 
-Фактический вывод команды `memory` после добавления 4 студентов, 2 работ и 5 попыток:
+Вывод команды `memory` на курсе с 4 студентами, 2 работами и 5 попытками:
 ```text
 Студенты: 4
 Работы: 2
 Попытки: 5
 Снимки undo: 13
 getsizeof: students=184 B, labs=184 B, submissions=88 B
-Текущая память: 1.86 KB
-Пиковая память: 2.73 KB
+Текущая память: 1.16 KB
+Пиковая память: 2.00 KB
 ```
 
-Фактический вывод команды `memory profile` на `20 000` строк отчета:
+Вывод команды `memory profile` на `20 000` строках:
 
-| Вариант построения отчета | Размер контейнера / объекта (`sys.getsizeof`) | Текущая память (`tracemalloc`) | Пиковая память (`tracemalloc`) |
+| Вариант построения отчета | `sys.getsizeof` | Текущая память | Пиковая память |
 |---|---:|---:|---:|
-| Список (`list` из 20 000 строк) | 173 016 B | 0.45 KB | 3 156.64 KB |
-| Генератор (`generator`) | 280 B | 0.46 KB | 1.26 KB |
+| Список (`list` из 20 000 строк) | 173 016 B | 3 155.97 KB | 3 156.35 KB |
+| Генератор (`generator`) | 280 B | 0.27 KB | 1.30 KB |
 
-Генератор расходует примерно в **2505 раз** меньше пиковой памяти, поскольку формирует и отдаёт по одной строке без хранения всей коллекции в оперативной памяти.
+Пиковая память у генератора получилась примерно в **2428 раз** меньше, потому что строки формируются по одной и сразу суммируются, не оседая всем списком в оперативке.
 
 ---
 
@@ -223,52 +223,44 @@ getsizeof: students=184 B, labs=184 B, submissions=88 B
 ```text
 Exception
 └── CourseTrackerError
-    ├── ValidationError   (пустой ID/пробелы, score вне [0, max_score], неверный статус)
-    ├── NotFoundError     (отсутствующие студент, работа, попытка, пустой стек undo)
+    ├── ValidationError   (пустой id/пробелы, score вне [0, max_score], неверный статус)
+    ├── NotFoundError     (нет студента, работы, попытки или пустой undo)
     ├── DuplicateError    (повторный student_id или laboratory_id)
-    ├── StorageError      (ошибка чтения/записи JSON/CSV, битый формат файла)
-    └── CommandError      (неизвестная команда CLI, ошибка аргументов или кавычек)
+    ├── StorageError      (ошибка чтения/записи JSON/CSV, неверный формат файла)
+    └── CommandError      (неизвестная команда или неверные аргументы в CLI)
 ```
 
-- В обычном интерактивном режиме `cli.py` перехватывает базовый `CourseTrackerError` и выводит сообщение без падения приложения.
-- При CSV-импорте (`import_students_csv`, `import_submissions_csv`) ошибки конкретной строки (`CourseTrackerError`, `ValueError`) фиксируются с номером строки, а обработка остальных строк продолжается.
+В интерактивном цикле `cli.py` перехватывается базовый `CourseTrackerError`, поэтому программа не падает при опечатках и неверных данных. При импорте CSV (`import_students_csv`, `import_submissions_csv`) ошибка в одной строке фиксируется с номером строки, а остальные строки продолжают загружаться.
 
 ### Атомарное сохранение и транзакционный откат
 
-1. **Атомарная запись (`storage.atomic_write_text`):** данные сначала записываются во временный файл `.<name>.*.tmp` в том же каталоге, сбрасываются на диск через `flush()` и `os.fsync()`, и только затем заменяют целевой файл через `os.replace(tmp_path, path)`. Если запись прервётся, старый `state.json` останется целым, а временный файл удаляется в обработчике ошибок.
-2. **Транзакция (`CourseService.transaction()`):** перед выполнением блока `with` сохраняет `backup = copy.deepcopy(self._course)`. При любом исключении внутри блока автоматически восстанавливает `self._course = backup` и пробрасывает исключение дальше. В тесте `test_transaction_rolls_back_on_error_and_snapshot_is_independent` показано, что при ошибке на втором действии (`score=250.0`) первое действие (`add_student("s099", ...)`) тоже полностью откатывается.
+1. **Атомарная запись (`storage.atomic_write_text`):** текст сначала пишется во временный файл `.<name>.*.tmp` в той же папке, сбрасывается на диск через `flush()` и `os.fsync()`, и потом заменяет основной файл через `os.replace(tmp_path, path)`. Если запись оборвется на полпути, старый `state.json` не испортится.
+2. **Транзакция (`CourseService.transaction()`):** перед входом в блок `with` делает `backup = copy.deepcopy(self._course)`. Если внутри блока падает любое исключение, `self._course` сразу возвращается к `backup`. В `test_transaction_rolls_back_on_error_and_snapshot_is_independent` проверено, что при ошибке на втором действии (`score=250.0`) добавленный до этого студент `s099` тоже откатывается.
 
 ---
 
 ## 5. Тестирование и исправленные дефекты
 
-### Модульные и интеграционные проверки
+### Таблица проверенных сценариев
 
-> Примечание: в локальной офлайн-среде пакет `pytest` не установлен, поэтому все 17 тест-кейсов из `tests/test_models.py` и `tests/test_services.py` были прогнаны прямым Python-раннером с проверкой `assert`, параметризации и перехвата ожидаемых исключений (для запуска через `pytest` после установки зависимостей файлы тестов готовы без изменений). Дополнительно выполнен сквозной прогон CLI `python -m course_tracker` в двух последовательных процессах.
-
-| Группа / файл | Проверено сценариев | Результат |
+| Группа / модуль | Проверено сценариев | Результат |
 |---|---:|---|
-| `tests/test_models.py` (инварианты `Student`, `LaboratoryWork`, `Submission`, `Course`) | 10 | Пройдено |
-| `tests/test_services.py` (попытки, среднее, несданные, лидеры, итераторы, откат транзакции, поиск) | 7 | Пройдено |
-| Сквозной CLI-сценарий 1 (все команды `student`, `lab`, `submit`, `import`, `export`, `report`, `snapshot`, `undo`, `memory`) | 37 команд | Пройдено |
-| Сквозной CLI-сценарий 2 (повторный запуск и загрузка сохранённого `state.json`) | 3 команды | Пройдено |
+| `tests/test_models.py` (студенты, теги, диапазоны баллов, дубли, спец. методы курса) | 7 тестов (включая 4 плохих кейса) | Пройдено |
+| `tests/test_services.py` (попытки, среднее, несданные, лидеры, итераторы, откат транзакции, поиск) | 7 тестов | Пройдено |
+| Сквозная CLI-сессия 1 (команды `student`, `lab`, `submit`, `import`, `export`, `report`, `snapshot`, `undo`, `memory`) | 38 команд | Пройдено |
+| Сквозная CLI-сессия 2 (повторный запуск и загрузка `state.json`) | 3 команды | Пройдено |
 
 ### Два найденных и исправленных дефекта
 
-1. **Потеря обратных слешей в путях Windows при разборе команд (`cli.py`):**
-   - *Как проявился:* при сквозном тестировании команда `import students c:\itmo\...\data\students.csv` завершилась ошибкой `Файл импорта не найден: c:itmo...datastudents.csv`, потому что стандартный `shlex.split()` по умолчанию работает в режиме `posix=True` и воспринимает `\` как экранирование символа.
-   - *Исправление:* написана функция `split_command_line()` на базе `shlex.shlex(line, posix=False)` с `whitespace_split = True` и аккуратным снятием внешних парных кавычек. После правки импорт и экспорт путей Windows с `\` и пробелами в кавычках заработали корректно.
-2. **Жёсткий максимум `/100` в карточке студента и общий путь лога (`services.py`, `cli.py`):**
-   - *Как проявился:* `report student` всегда печатал `/100` вне зависимости от `max_score` работы, а при запуске с отдельным файлом состояния лог всё равно писался в фиксированный `data/course_tracker.log`.
-   - *Исправление:* в `student_report()` добавлено поле `best_overall_max` по фактическому максимуму работы, а файл журнала в `main()` привязан к каталогу выбранного `state_path` (`state_path.parent / "course_tracker.log"`).
+1. **Пропажа обратных слешей в путях Windows (`cli.py`):**
+   - *Как проявился:* при передаче пути вида `C:\...\report.csv` стандартный `shlex.split()` в режиме `posix=True` считал `\` символом экранирования и просто вырезал его, из-за чего путь склеивался в одну строку без слешей.
+   - *Как исправил:* написал `split_command_line()` на `shlex.shlex(line, posix=False)` с `whitespace_split = True` и снятием внешних кавычек. После этого пути Windows с `\` и пробелами в кавычках начали разбираться нормально.
+2. **Жесткий максимум `/100` в отчете студента и общий путь лога (`services.py`, `cli.py`):**
+   - *Как проявился:* в `report student` лучший результат всегда печатался как `/100`, даже если у лабораторной работы задан `max_score = 50`, а при запуске со своим файлом состояния лог все равно писался в `data/course_tracker.log`.
+   - *Как исправил:* добавил в `student_report()` поле `best_overall_max` из фактического максимума выбранной работы, а в `main()` привязал лог-файл к папке `state_path.parent / "course_tracker.log"`.
 
 ---
 
 ## Выводы
 
-В **CourseTracker** объединены все разделы курса:
-- **Типы и инварианты** защищают корректность сущностей сразу при создании в `__post_init__()` и методах `Course`.
-- **Ссылочная модель и `copy.deepcopy`** обеспечивают независимость снимков, откат по `undo` и безопасность транзакций.
-- **Коллекции и алгоритмы** (`dict`, `frozenset`, `list`, `tuple`, сортировка рейтинга и поиск несданных работ) дают предсказуемую сложность операций.
-- **Итераторы и генераторы** позволяют лениво фильтровать студентов/работы, многократно обходить `SubmissionHistoryView` и экономить память в ~2500 раз на отчётах.
-- **Исключения, файловый ввод-вывод, декоратор логирования и модульные тесты** делают консольное приложение устойчивым к ошибочным командам, сбоям записи и некорректным строкам импорта.
+На проекте **CourseTracker** получилось собрать в одной программе почти все темы курса: проверку инвариантов в `__post_init__()`, выбор коллекций (`dict`, `frozenset`, `list`, `tuple`), независимые снимки и откат через `copy.deepcopy`, свои итераторы и ленивые генераторы (с экономией памяти примерно в 2400 раз на большом отчете), иерархию исключений, декоратор логирования, атомарную запись файлов и модульные тесты. Самым полезным оказалось четко разделить слои: когда `cli.py` отвечает только за команды и вывод, а вся логика и транзакции сидят в `services.py` и `models.py`, приложение легко тестировать напрямую и без страха править отдельные части.

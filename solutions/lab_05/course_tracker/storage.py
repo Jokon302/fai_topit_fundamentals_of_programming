@@ -1,6 +1,4 @@
-"""Атомарное сохранение состояния, импорт и экспорт данных в JSON и CSV."""
-
-from __future__ import annotations
+"""Сохранение и загрузка состояния, импорт и экспорт JSON/CSV."""
 
 import csv
 import io
@@ -9,21 +7,16 @@ import os
 import tempfile
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any
 
 from course_tracker.exceptions import CourseTrackerError, StorageError
 from course_tracker.models import Course, Student, Submission
 
 
 def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None:
-    """Атомарно записывает текст на диск через временный файл и os.replace."""
+    """Атомарно записывает текст через временный файл и os.replace."""
+    tmp_path = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        raise StorageError(f"Не удалось создать каталог {path.parent}: {exc}") from exc
-
-    tmp_path: Path | None = None
-    try:
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding=encoding,
@@ -40,31 +33,24 @@ def atomic_write_text(path: Path, content: str, encoding: str = "utf-8") -> None
         os.replace(tmp_path, path)
     except OSError as exc:
         if tmp_path is not None and tmp_path.exists():
-            try:
-                tmp_path.unlink()
-            except OSError:
-                pass
+            tmp_path.unlink(missing_ok=True)
         raise StorageError(f"Ошибка записи файла {path}: {exc}") from exc
 
 
 def save_state(course: Course, path: Path) -> None:
-    """Атомарно сохраняет состояние курса в JSON-файл."""
-    try:
-        payload = json.dumps(course.to_dict(), ensure_ascii=False, indent=2)
-    except (TypeError, ValueError) as exc:
-        raise StorageError(f"Не удалось сериализовать состояние курса: {exc}") from exc
+    """Сохраняет состояние курса в JSON-файл."""
+    payload = json.dumps(course.to_dict(), ensure_ascii=False, indent=2)
     atomic_write_text(path, payload, encoding="utf-8")
 
 
 def load_state(path: Path) -> Course:
-    """Загружает состояние курса из JSON-файла или создает пустой курс, если файла нет."""
+    """Загружает курс из JSON-файла или создает пустой, если файла еще нет."""
     if not path.exists():
         return Course()
     try:
-        raw_text = path.read_text(encoding="utf-8")
-        data = json.loads(raw_text)
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
-            raise StorageError("Корневой элемент файла состояния должен быть JSON-объектом")
+            raise StorageError("Ожидался JSON-объект в файле состояния")
         return Course.from_dict(data)
     except StorageError:
         raise
@@ -72,17 +58,14 @@ def load_state(path: Path) -> Course:
         raise StorageError(f"Ошибка загрузки состояния из {path}: {exc}") from exc
 
 
-def export_report_json(report_data: dict[str, Any], path: Path) -> None:
-    """Атомарно экспортирует сводный отчет курса в JSON."""
-    try:
-        payload = json.dumps(report_data, ensure_ascii=False, indent=2)
-    except (TypeError, ValueError) as exc:
-        raise StorageError(f"Ошибка сериализации JSON-отчета: {exc}") from exc
+def export_report_json(report_data: dict, path: Path) -> None:
+    """Экспортирует сводный отчет по курсу в JSON."""
+    payload = json.dumps(report_data, ensure_ascii=False, indent=2)
     atomic_write_text(path, payload, encoding="utf-8")
 
 
-def export_students_csv(rows: Iterable[dict[str, Any]], path: Path) -> None:
-    """Атомарно экспортирует сводную таблицу студентов в CSV."""
+def export_students_csv(rows: Iterable[dict], path: Path) -> None:
+    """Экспортирует сводную таблицу студентов в CSV."""
     fieldnames = [
         "student_id",
         "full_name",
@@ -102,12 +85,10 @@ def export_students_csv(rows: Iterable[dict[str, Any]], path: Path) -> None:
     atomic_write_text(path, buffer.getvalue(), encoding="utf-8-sig")
 
 
-def import_students_csv(
-    path: Path, add_student_fn: Callable[[Student], Any]
-) -> tuple[int, list[str]]:
-    """Импортирует студентов из CSV, пропуская некорректные строки с пояснением причин."""
+def import_students_csv(path: Path, add_student_fn: Callable[[Student], Student]) -> tuple[int, list[str]]:
+    """Импортирует студентов из CSV, пропуская строки с ошибками."""
     if not path.exists():
-        raise StorageError(f"Файл импорта не найден: {path}")
+        raise StorageError(f"Файл не найден: {path}")
 
     try:
         raw_text = path.read_text(encoding="utf-8-sig")
@@ -117,9 +98,7 @@ def import_students_csv(
     reader = csv.DictReader(io.StringIO(raw_text))
     required = {"student_id", "full_name", "group"}
     if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
-        raise StorageError(
-            "CSV-файл студентов должен содержать колонки: student_id, full_name, group"
-        )
+        raise StorageError("В CSV студентов нужны колонки: student_id, full_name, group")
 
     accepted = 0
     errors: list[str] = []
@@ -150,9 +129,9 @@ def import_students_csv(
 def import_submissions_csv(
     path: Path, record_submission_fn: Callable[..., Submission]
 ) -> tuple[int, list[str]]:
-    """Импортирует попытки сдачи из CSV, продолжая обработку при ошибках отдельных строк."""
+    """Импортирует попытки сдачи из CSV, пропуская некорректные строки."""
     if not path.exists():
-        raise StorageError(f"Файл импорта не найден: {path}")
+        raise StorageError(f"Файл не найден: {path}")
 
     try:
         raw_text = path.read_text(encoding="utf-8-sig")
@@ -162,9 +141,7 @@ def import_submissions_csv(
     reader = csv.DictReader(io.StringIO(raw_text))
     required = {"student_id", "laboratory_id", "score"}
     if not reader.fieldnames or not required.issubset(set(reader.fieldnames)):
-        raise StorageError(
-            "CSV-файл попыток должен содержать колонки: student_id, laboratory_id, score"
-        )
+        raise StorageError("В CSV попыток нужны колонки: student_id, laboratory_id, score")
 
     accepted = 0
     errors: list[str] = []

@@ -1,20 +1,15 @@
 """Интерактивный консольный интерфейс приложения CourseTracker."""
 
-from __future__ import annotations
-
 import shlex
 import sys
-from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import TextIO
 
 from course_tracker.decorators import configure_logging
 from course_tracker.exceptions import CommandError, CourseTrackerError
 from course_tracker.services import CourseService
 
 DEFAULT_STATE_PATH = Path("data/state.json")
-DEFAULT_LOG_PATH = Path("data/course_tracker.log")
 
 HELP_TEXT = """Доступные команды CourseTracker:
   help                                         показать справку
@@ -68,11 +63,12 @@ HELP_TEXT = """Доступные команды CourseTracker:
 
 
 def split_command_line(line: str) -> list[str]:
-    """Разбирает строку команды с поддержкой кавычек и путей с обратным слешем."""
+    """Разбирает строку команды с поддержкой кавычек и путей Windows."""
+    # posix=False нужен, чтобы не пропадали обратные слеши '\' в путях Windows
     lexer = shlex.shlex(line, posix=False)
     lexer.whitespace_split = True
     lexer.commenters = ""
-    tokens: list[str] = []
+    tokens = []
     for token in lexer:
         if len(token) >= 2 and token[0] == token[-1] and token[0] in ('"', "'"):
             token = token[1:-1]
@@ -84,14 +80,14 @@ def _parse_float(raw: str, label: str) -> float:
     try:
         return float(raw)
     except ValueError as exc:
-        raise CommandError(f"Ожидалось число для параметра {label}, получено: {raw!r}") from exc
+        raise CommandError(f"Ожидалось число для {label}, получено: {raw!r}") from exc
 
 
 def _parse_int(raw: str, label: str) -> int:
     try:
         return int(raw)
     except ValueError as exc:
-        raise CommandError(f"Ожидалось целое число для параметра {label}, получено: {raw!r}") from exc
+        raise CommandError(f"Ожидалось целое число для {label}, получено: {raw!r}") from exc
 
 
 def _parse_date(raw: str) -> date:
@@ -102,20 +98,15 @@ def _parse_date(raw: str) -> date:
 
 
 class CourseTrackerCLI:
-    """Консольная оболочка REPL, делегирующая всю бизнес-логику CourseService."""
+    """Консольный интерфейс (REPL), вызывающий методы CourseService."""
 
-    def __init__(
-        self,
-        service: CourseService,
-        input_stream: TextIO | None = None,
-        output_stream: TextIO | None = None,
-    ) -> None:
+    def __init__(self, service: CourseService, input_stream=None, output_stream=None) -> None:
         self._service = service
         self._in = input_stream if input_stream is not None else sys.stdin
         self._out = output_stream if output_stream is not None else sys.stdout
         self._running = True
 
-        self._handlers: dict[str, Callable[[list[str]], str]] = {
+        self._handlers = {
             "help": self._cmd_help,
             "exit": self._cmd_exit,
             "student": self._cmd_student,
@@ -137,7 +128,7 @@ class CourseTrackerCLI:
         print(text, file=self._out)
 
     def execute_line(self, line: str) -> str | None:
-        """Разбирает и выполняет одну строку команды, возвращая текст ответа."""
+        """Разбирает и выполняет одну команду, возвращая текст ответа."""
         stripped = line.strip()
         if not stripped:
             return None
@@ -150,13 +141,11 @@ class CourseTrackerCLI:
         cmd = parts[0].lower()
         handler = self._handlers.get(cmd)
         if handler is None:
-            raise CommandError(
-                f"Неизвестная команда: {parts[0]}. Введите help для списка команд."
-            )
+            raise CommandError(f"Неизвестная команда: {parts[0]}. Введите help для списка команд.")
         return handler(parts[1:])
 
     def run(self) -> int:
-        """Запускает интерактивный цикл ввода команд."""
+        """Запускает основной цикл ввода команд."""
         self._println("CourseTracker 1.0")
         self._println("Введите help для просмотра команд.\n")
 
@@ -182,8 +171,6 @@ class CourseTrackerCLI:
                 self._println(f"Ошибка: {exc}")
 
         return 0
-
-    # --- Обработчики команд ---
 
     def _cmd_help(self, args: list[str]) -> str:
         if args:
@@ -372,7 +359,7 @@ class CourseTrackerCLI:
             case "group" if not rest:
                 data = self._service.group_report()
                 lines = [
-                    f"Отчет по курсу «{data['course_title']}»",
+                    f"Отчет по курсу '{data['course_title']}'",
                     f"Студентов: {data['total_students']} (активных: {data['active_students']}), работ: {data['total_labs']}, попыток: {data['total_attempts']}",
                     f"Средний балл группы (по лучшим результатам): {data['group_mean']:.2f}",
                     "Распределение попыток по диапазонам (%):",
@@ -394,8 +381,7 @@ class CourseTrackerCLI:
                     f"Попыток: {data['attempts_count']} (уникальных студентов: {data['unique_students']})",
                     f"Статусы: accepted={data['accepted']}, rejected={data['rejected']}, submitted={data['submitted']}",
                     f"Баллы: среднее={data['mean_score']:.2f}, мин={data['min_score']:.2f}, макс={data['max_score']:.2f}",
-                    "Распределение (%): "
-                    + ", ".join(f"{k}: {v}" for k, v in data["distribution"].items()),
+                    "Распределение (%): " + ", ".join(f"{k}: {v}" for k, v in data["distribution"].items()),
                 ]
                 return "\n".join(lines)
 
@@ -418,7 +404,7 @@ class CourseTrackerCLI:
         if not ranked:
             return "Пока нет данных для формирования рейтинга."
         lines = [
-            f"{idx}. {st.student_id} ({st.full_name}, {st.group}) — {score:.2f}"
+            f"{idx}. {st.student_id} ({st.full_name}, {st.group}) - {score:.2f}"
             for idx, (st, score) in enumerate(ranked, 1)
         ]
         leaders = self._service.leaders()
@@ -517,7 +503,7 @@ class CourseTrackerCLI:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Точка входа CLI-приложения CourseTracker."""
+    """Точка входа консольного приложения CourseTracker."""
     args = argv if argv is not None else sys.argv[1:]
     state_path = Path(args[0]) if args else DEFAULT_STATE_PATH
     log_path = state_path.parent / "course_tracker.log"

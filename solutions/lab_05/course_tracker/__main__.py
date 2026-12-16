@@ -1,8 +1,4 @@
-"""Точка входа при запуске `python -m course_tracker`."""
-
-from __future__ import annotations
-
-import sys
+"""Точка входа при запуске python -m course_tracker."""
 
 from course_tracker.cli import main
 

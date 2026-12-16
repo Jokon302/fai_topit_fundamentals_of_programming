@@ -1,24 +1,19 @@
-"""Пользовательские итераторы и ленивые генераторы для CourseTracker."""
-
-from __future__ import annotations
+"""Итераторы и ленивые генераторы для CourseTracker."""
 
 from collections.abc import Callable, Iterable, Iterator
-from typing import TypeVar
 
 from course_tracker.models import Course, LaboratoryWork, Student, Submission
 
-T = TypeVar("T")
-
 
 class SubmissionHistoryIterator:
-    """Независимый итератор по отфильтрованной последовательности попыток."""
+    """Независимый итератор по истории попыток сдачи."""
 
     def __init__(self, submissions: tuple[Submission, ...], student_id: str | None = None) -> None:
         self._submissions = submissions
         self._student_id = student_id
         self._index = 0
 
-    def __iter__(self) -> SubmissionHistoryIterator:
+    def __iter__(self) -> "SubmissionHistoryIterator":
         return self
 
     def __next__(self) -> Submission:
@@ -31,7 +26,7 @@ class SubmissionHistoryIterator:
 
 
 class SubmissionHistoryView:
-    """Переиспользуемое ленивое представление истории попыток сдачи."""
+    """Ленивое представление истории попыток с поддержкой повторного обхода."""
 
     def __init__(self, course: Course, student_id: str | None = None) -> None:
         if student_id is not None:
@@ -49,10 +44,8 @@ class SubmissionHistoryView:
         return f"SubmissionHistoryView(student_id={self._student_id!r})"
 
 
-def iter_matching_students(
-    students: Iterable[Student], query: str
-) -> Iterator[Student]:
-    """Лениво находит студентов без учета регистра по id, имени или группе."""
+def iter_matching_students(students: Iterable[Student], query: str) -> Iterator[Student]:
+    """Ищет студентов по id, имени или группе без учета регистра."""
     needle = query.strip().lower()
     for student in students:
         if (
@@ -63,10 +56,8 @@ def iter_matching_students(
             yield student
 
 
-def iter_matching_labs(
-    labs: Iterable[LaboratoryWork], query: str
-) -> Iterator[LaboratoryWork]:
-    """Лениво находит лабораторные работы по названию, описанию и тегам."""
+def iter_matching_labs(labs: Iterable[LaboratoryWork], query: str) -> Iterator[LaboratoryWork]:
+    """Ищет лабораторные работы по названию, описанию и тегам."""
     needle = query.strip().lower()
     for lab in labs:
         in_tags = any(needle in tag for tag in lab.tags)
@@ -79,26 +70,26 @@ def iter_matching_labs(
             yield lab
 
 
-def iter_filtered(items: Iterable[T], predicate: Callable[[T], bool]) -> Iterator[T]:
-    """Универсальный ленивый фильтр последовательности по предикату."""
+def iter_filtered(items: Iterable, predicate: Callable) -> Iterator:
+    """Ленивый фильтр последовательности по условию."""
     for item in items:
         if predicate(item):
             yield item
 
 
-def iter_student_report_rows(course: Course) -> Iterator[dict[str, object]]:
-    """Лениво формирует строки сводного отчета по студентам."""
+def iter_student_report_rows(course: Course) -> Iterator[dict]:
+    """Лениво собирает строки сводного отчета по студентам."""
     labs = list(course.labs.values())
     total_labs = len(labs)
     for student in course:
         subs = course.student_submissions(student.student_id)
         completed = len({s.laboratory_id for s in subs})
         mean_score = course.student_average_score(student.student_id)
-        best_scores = [
-            score
-            for lab in labs
-            if (score := course.best_score(student.student_id, lab.laboratory_id)) is not None
-        ]
+        best_scores = []
+        for lab in labs:
+            best = course.best_score(student.student_id, lab.laboratory_id)
+            if best is not None:
+                best_scores.append(best)
         avg_best = sum(best_scores) / len(best_scores) if best_scores else 0.0
         yield {
             "student_id": student.student_id,

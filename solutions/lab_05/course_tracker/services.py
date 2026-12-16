@@ -1,16 +1,12 @@
-"""Сервисный слой CourseTracker: бизнес-логика, транзакции, отчеты и анализ памяти."""
-
-from __future__ import annotations
+"""Сервисный слой CourseTracker: операции курса, снимки, отчеты и память."""
 
 import copy
-import gc
 import sys
 import tracemalloc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, TypeVar
 
 from course_tracker.decorators import log_operation
 from course_tracker.exceptions import NotFoundError, StorageError, ValidationError
@@ -30,11 +26,9 @@ from course_tracker.storage import (
     save_state,
 )
 
-T = TypeVar("T")
-
 
 def classify_percent(percent: float) -> str:
-    """Распределяет процентный результат по диапазонам оценок."""
+    """Определяет диапазон оценки по процентам."""
     if percent >= 90:
         return "90-100"
     if percent >= 75:
@@ -45,7 +39,7 @@ def classify_percent(percent: float) -> str:
 
 
 class CourseService:
-    """Высокоуровневый сервис управления курсом, историей изменений и отчетами."""
+    """Основной сервис для работы с курсом, историей изменений и отчетами."""
 
     def __init__(self, course: Course | None = None, state_path: Path | None = None) -> None:
         self._course = course if course is not None else Course()
@@ -55,27 +49,23 @@ class CourseService:
 
     @property
     def course(self) -> Course:
-        """Текущий объект курса."""
         return self._course
 
     @property
     def state_path(self) -> Path | None:
-        """Путь к файлу автосохранения состояния."""
         return self._state_path
 
     @property
     def undo_depth(self) -> int:
-        """Количество сохраненных состояний в стеке отмены."""
         return len(self._undo_stack)
 
     @property
     def has_snapshot(self) -> bool:
-        """Есть ли вручную созданный снимок состояния."""
         return self._manual_snapshot is not None
 
     @contextmanager
     def transaction(self) -> Iterator[Course]:
-        """Откатывает состояние курса к копии при возникновении исключения."""
+        """При ошибке внутри блока with откатывает курс к копии."""
         backup = copy.deepcopy(self._course)
         try:
             yield self._course
@@ -83,15 +73,12 @@ class CourseService:
             self._course = backup
             raise
 
-    def _run_mutation(self, action: Callable[[], T]) -> T:
-        """Выполняет изменяющую операцию с автоматическим откатом при ошибке и записью в undo."""
+    def _run_mutation(self, action: Callable):
         snapshot = copy.deepcopy(self._course)
         with self.transaction():
             result = action()
         self._undo_stack.append(snapshot)
         return result
-
-    # --- Управление состоянием, снимками и отменой ---
 
     @log_operation("load_state")
     def load(self, path: Path | None = None) -> None:
@@ -104,7 +91,7 @@ class CourseService:
 
     @log_operation("save_state")
     def save(self, path: Path | None = None) -> Path:
-        """Атомарно сохраняет состояние курса в файл."""
+        """Сохраняет состояние курса в файл."""
         target = path or self._state_path
         if target is None:
             raise StorageError("Путь к файлу состояния не задан")
@@ -113,25 +100,23 @@ class CourseService:
 
     @log_operation("snapshot_create")
     def create_snapshot(self) -> None:
-        """Создает независимый ручной снимок текущего состояния курса."""
+        """Создает независимый снимок текущего состояния."""
         self._manual_snapshot = copy.deepcopy(self._course)
 
     @log_operation("snapshot_restore")
     def restore_snapshot(self) -> None:
-        """Восстанавливает состояние курса из ручного снимка (не разрушая сам снимок)."""
+        """Восстанавливает состояние из снимка, не ломая сам снимок."""
         if self._manual_snapshot is None:
-            raise NotFoundError("Снимок состояния еще не создан")
+            raise NotFoundError("Снимок еще не создан")
         self._undo_stack.append(copy.deepcopy(self._course))
         self._course = copy.deepcopy(self._manual_snapshot)
 
     @log_operation("undo")
     def undo(self) -> None:
-        """Отменяет последнее успешное изменение состояния курса."""
+        """Отменяет последнее успешное изменение."""
         if not self._undo_stack:
             raise NotFoundError("Нет изменений для отмены")
         self._course = self._undo_stack.pop()
-
-    # --- Студенты ---
 
     @log_operation("add_student")
     def add_student(self, student_id: str, full_name: str, group: str) -> Student:
@@ -143,12 +128,12 @@ class CourseService:
         )
 
     def get_student(self, student_id: str) -> Student:
-        """Возвращает студента по идентификатору."""
+        """Возвращает студента по id."""
         return self._course.get_student(student_id)
 
     def list_students(self, sort_by: str = "id") -> list[Student]:
-        """Возвращает отсортированный список студентов (по id, name или group)."""
-        key_map: dict[str, Callable[[Student], tuple[str, ...]]] = {
+        """Возвращает список студентов с сортировкой по id, name или group."""
+        key_map = {
             "id": lambda s: (s.student_id.lower(),),
             "name": lambda s: (s.full_name.lower(), s.student_id.lower()),
             "group": lambda s: (s.group.lower(), s.full_name.lower(), s.student_id.lower()),
@@ -159,9 +144,9 @@ class CourseService:
 
     @log_operation("deactivate_student")
     def deactivate_student(self, student_id: str) -> Student:
-        """Деактивирует студента с сохранением истории сдач."""
+        """Деактивирует студента без удаления его сдач."""
 
-        def _op() -> Student:
+        def _op():
             student = self._course.get_student(student_id)
             student.deactivate()
             return student
@@ -170,9 +155,9 @@ class CourseService:
 
     @log_operation("activate_student")
     def activate_student(self, student_id: str) -> Student:
-        """Активирует ранее деактивированного студента."""
+        """Активирует студента обратно."""
 
-        def _op() -> Student:
+        def _op():
             student = self._course.get_student(student_id)
             student.activate()
             return student
@@ -185,8 +170,6 @@ class CourseService:
             raise ValidationError("Поисковый запрос не может быть пустым")
         return list(iter_matching_students(self._course, query))
 
-    # --- Лабораторные работы ---
-
     @log_operation("add_lab")
     def add_lab(
         self,
@@ -194,10 +177,10 @@ class CourseService:
         title: str,
         max_score: float = 100.0,
         deadline: date | None = None,
-        tags: set[str] | frozenset[str] | list[str] | tuple[str, ...] = (),
+        tags=(),
         description: str = "",
     ) -> LaboratoryWork:
-        """Добавляет новую лабораторную работу."""
+        """Добавляет лабораторную работу."""
         lab = LaboratoryWork(
             laboratory_id=laboratory_id,
             title=title,
@@ -209,20 +192,18 @@ class CourseService:
         return self._run_mutation(lambda: self._course.add_lab(lab))
 
     def get_lab(self, laboratory_id: str) -> LaboratoryWork:
-        """Возвращает лабораторную работу по идентификатору."""
+        """Возвращает лабораторную работу по id."""
         return self._course.get_lab(laboratory_id)
 
     def list_labs(self) -> list[LaboratoryWork]:
-        """Возвращает список лабораторных работ, отсортированный по идентификатору."""
+        """Возвращает список работ, отсортированный по id."""
         return sorted(self._course.labs.values(), key=lambda lab: lab.laboratory_id.lower())
 
     def search_labs(self, query: str) -> list[LaboratoryWork]:
-        """Ищет лабораторные работы по названию, описанию и тегам."""
+        """Ищет работы по названию, описанию и тегам."""
         if not query or not query.strip():
             raise ValidationError("Поисковый запрос не может быть пустым")
         return list(iter_matching_labs(self._course.labs.values(), query))
-
-    # --- Попытки сдачи ---
 
     @log_operation("submit")
     def submit(
@@ -233,7 +214,7 @@ class CourseService:
         comment: str = "",
         submitted_at: datetime | None = None,
     ) -> Submission:
-        """Регистрирует новую попытку сдачи лабораторной работы."""
+        """Регистрирует новую попытку сдачи."""
         return self._run_mutation(
             lambda: self._course.record_submission(
                 student_id=student_id,
@@ -246,9 +227,9 @@ class CourseService:
 
     @log_operation("accept_submission")
     def accept_submission(self, student_id: str, laboratory_id: str, attempt: int) -> Submission:
-        """Подтверждает попытку сдачи (статус accepted)."""
+        """Помечает попытку как принятую."""
 
-        def _op() -> Submission:
+        def _op():
             sub = self._course.find_submission(student_id, laboratory_id, attempt)
             sub.accept()
             return sub
@@ -259,9 +240,9 @@ class CourseService:
     def reject_submission(
         self, student_id: str, laboratory_id: str, attempt: int, reason: str = ""
     ) -> Submission:
-        """Отклоняет попытку сдачи (статус rejected)."""
+        """Отклоняет попытку с указанием причины."""
 
-        def _op() -> Submission:
+        def _op():
             sub = self._course.find_submission(student_id, laboratory_id, attempt)
             sub.reject(reason)
             return sub
@@ -269,19 +250,17 @@ class CourseService:
         return self._run_mutation(_op)
 
     def history(self, student_id: str) -> SubmissionHistoryView:
-        """Возвращает переиспользуемое представление истории попыток студента."""
+        """Возвращает ленивое представление истории попыток студента."""
         return SubmissionHistoryView(self._course, student_id=student_id)
 
-    # --- Отчеты и аналитика ---
-
-    def student_report(self, student_id: str) -> dict[str, Any]:
-        """Формирует детальный отчет по одному студенту."""
+    def student_report(self, student_id: str) -> dict:
+        """Собирает статистику по одному студенту."""
         student = self._course.get_student(student_id)
         labs = self.list_labs()
         subs = self._course.student_submissions(student_id)
 
-        per_lab: list[dict[str, Any]] = []
-        best_scores: list[float] = []
+        per_lab = []
+        best_scores = []
         for lab in labs:
             lab_subs = [s for s in subs if s.laboratory_id == lab.laboratory_id]
             best = max((s.score for s in lab_subs), default=None)
@@ -300,13 +279,12 @@ class CourseService:
 
         best_overall = 0.0
         best_overall_max = 100.0
-        if best_scores:
-            best_item = max(
-                (item for item in per_lab if item["best_score"] is not None),
-                key=lambda item: float(item["best_score"]),
-            )
-            best_overall = float(best_item["best_score"])
-            best_overall_max = float(best_item["max_score"])
+        submitted_items = [item for item in per_lab if item["best_score"] is not None]
+        if submitted_items:
+            best_item = max(submitted_items, key=lambda item: item["best_score"])
+            best_overall = best_item["best_score"]
+            best_overall_max = best_item["max_score"]
+
         best_average = sum(best_scores) / len(best_scores) if best_scores else 0.0
         mean_score = self._course.student_average_score(student_id)
         missing = self._course.missing_labs(student_id)
@@ -325,22 +303,21 @@ class CourseService:
         }
 
     def top_students(self, limit: int = 5) -> list[tuple[Student, float]]:
-        """Возвращает рейтинг студентов с оценками по среднему из лучших результатов."""
+        """Возвращает рейтинг студентов по среднему из лучших баллов."""
         if limit <= 0:
             raise ValidationError("Количество позиций в рейтинге должно быть больше 0")
 
-        scored: list[tuple[Student, float, float]] = []
+        scored = []
         labs = list(self._course.labs.values())
         for student in self._course:
             subs = self._course.student_submissions(student.student_id)
             if not subs:
                 continue
-            bests = [
-                score
-                for lab in labs
-                if (score := self._course.best_score(student.student_id, lab.laboratory_id))
-                is not None
-            ]
+            bests = []
+            for lab in labs:
+                score = self._course.best_score(student.student_id, lab.laboratory_id)
+                if score is not None:
+                    bests.append(score)
             best_avg = sum(bests) / len(bests) if bests else 0.0
             mean_all = self._course.student_average_score(student.student_id)
             scored.append((student, best_avg, mean_all))
@@ -349,15 +326,15 @@ class CourseService:
         return [(st, round(avg, 2)) for st, avg, _ in scored[:limit]]
 
     def leaders(self) -> list[tuple[Student, float]]:
-        """Возвращает всех лидеров курса с одинаковым максимальным средним баллом."""
+        """Возвращает всех лидеров при равенстве лучшего результата."""
         ranked = self.top_students(limit=max(1, len(self._course)))
         if not ranked:
             return []
         max_score = ranked[0][1]
         return [(st, score) for st, score in ranked if score == max_score]
 
-    def group_report(self) -> dict[str, Any]:
-        """Формирует агрегированный отчет по всей группе студентов."""
+    def group_report(self) -> dict:
+        """Собирает сводный отчет по группе."""
         rows = list(iter_student_report_rows(self._course))
         distribution = {"90-100": 0, "75-89": 0, "60-74": 0, "0-59": 0}
         labs = self._course.labs
@@ -368,7 +345,7 @@ class CourseService:
             distribution[classify_percent(percent)] += 1
 
         active_students = sum(1 for st in self._course if st.is_active)
-        scored_means = [float(r["best_average"]) for r in rows if int(r["attempts"]) > 0]
+        scored_means = [r["best_average"] for r in rows if r["attempts"] > 0]
         group_mean = round(sum(scored_means) / len(scored_means), 2) if scored_means else 0.0
 
         return {
@@ -383,16 +360,16 @@ class CourseService:
             "rows": rows,
         }
 
-    def lab_report(self, laboratory_id: str) -> dict[str, Any]:
-        """Формирует статистику по одной лабораторной работе."""
+    def lab_report(self, laboratory_id: str) -> dict:
+        """Собирает статистику по одной лабораторной работе."""
         lab = self._course.get_lab(laboratory_id)
         subs = [s for s in self._course.submissions if s.laboratory_id == laboratory_id]
         distribution = {"90-100": 0, "75-89": 0, "60-74": 0, "0-59": 0}
-        scores: list[float] = []
+        scores = []
         accepted = 0
         rejected = 0
         submitted = 0
-        unique_students: set[str] = set()
+        unique_students = set()
 
         for sub in subs:
             unique_students.add(sub.student_id)
@@ -419,19 +396,17 @@ class CourseService:
         }
 
     def missing_report(self) -> list[tuple[Student, list[LaboratoryWork]]]:
-        """Возвращает список студентов и несданных ими лабораторных работ."""
-        result: list[tuple[Student, list[LaboratoryWork]]] = []
+        """Возвращает студентов, у которых есть несданные работы."""
+        result = []
         for student in self.list_students("id"):
             missing = self._course.missing_labs(student.student_id)
             if missing:
                 result.append((student, missing))
         return result
 
-    # --- Импорт и экспорт ---
-
     @log_operation("import_students")
     def import_students(self, path: Path) -> tuple[int, list[str]]:
-        """Импортирует студентов из CSV, сохраняя возможность отмены через undo."""
+        """Импортирует студентов из CSV."""
         snapshot = copy.deepcopy(self._course)
         accepted, errors = import_students_csv(path, self._course.add_student)
         if accepted > 0:
@@ -440,7 +415,7 @@ class CourseService:
 
     @log_operation("import_submissions")
     def import_submissions(self, path: Path) -> tuple[int, list[str]]:
-        """Импортирует попытки сдачи из CSV, сохраняя возможность отмены через undo."""
+        """Импортирует попытки сдачи из CSV."""
         snapshot = copy.deepcopy(self._course)
         accepted, errors = import_submissions_csv(path, self._course.record_submission)
         if accepted > 0:
@@ -449,7 +424,7 @@ class CourseService:
 
     @log_operation("export_json")
     def export_json(self, path: Path) -> None:
-        """Экспортирует данные и отчет по курсу в JSON."""
+        """Экспортирует сводку и состояние курса в JSON."""
         group_data = self.group_report()
         payload = {
             "course_title": self._course.title,
@@ -472,22 +447,20 @@ class CourseService:
 
     @log_operation("export_csv")
     def export_csv(self, path: Path) -> None:
-        """Экспортирует сводный отчет по студентам в CSV."""
+        """Экспортирует таблицу отчета по студентам в CSV."""
         export_students_csv(iter_student_report_rows(self._course), path)
 
-    # --- Анализ памяти ---
-
-    def memory_summary(self) -> dict[str, Any]:
-        """Возвращает размеры основных структур и измерение текущей/пиковой памяти."""
+    def memory_summary(self) -> dict:
+        """Возвращает число объектов, размеры коллекций и расход памяти."""
         students_dict = self._course.students
         labs_dict = self._course.labs
         submissions_tuple = self._course.submissions
 
-        gc.collect()
         tracemalloc.start()
-        _ = list(iter_student_report_rows(self._course))
+        report_rows = list(iter_student_report_rows(self._course))
         current_bytes, peak_bytes = tracemalloc.get_traced_memory()
         tracemalloc.stop()
+        del report_rows
 
         return {
             "students_count": len(students_dict),
@@ -501,45 +474,34 @@ class CourseService:
             "peak_kb": peak_bytes / 1024,
         }
 
-    def memory_profile(self, sample_size: int = 20_000) -> dict[str, Any]:
-        """Сравнивает расход памяти на построение строк отчета списком и генератором."""
+    def memory_profile(self, sample_size: int = 20_000) -> dict:
+        """Сравнивает расход памяти при создании отчета списком и генератором."""
         if sample_size <= 0:
-            raise ValidationError("Размер выборки для профилирования должен быть > 0")
+            raise ValidationError("Размер выборки должен быть больше 0")
 
-        def make_list_report() -> tuple[int, int]:
-            rows = [
-                f"s{i:05d} | Студент {i} | Попыток: {(i % 4) + 1} | Балл: {60 + (i % 41):.1f}"
-                for i in range(sample_size)
-            ]
-            total_chars = sum(len(line) for line in rows)
-            return sys.getsizeof(rows), total_chars
-
-        def make_gen_report() -> tuple[int, int]:
-            rows_gen = (
-                f"s{i:05d} | Студент {i} | Попыток: {(i % 4) + 1} | Балл: {60 + (i % 41):.1f}"
-                for i in range(sample_size)
-            )
-            gen_size = sys.getsizeof(rows_gen)
-            total_chars = 0
-            for line in rows_gen:
-                total_chars += len(line)
-            return gen_size, total_chars
-
-        gc.collect()
         tracemalloc.start()
-        list_bytes, list_chars = make_list_report()
+        rows_list = [
+            f"s{i:05d} | Студент {i} | Попыток: {(i % 4) + 1} | Балл: {60 + (i % 41):.1f}"
+            for i in range(sample_size)
+        ]
+        list_bytes = sys.getsizeof(rows_list)
+        _ = sum(len(line) for line in rows_list)
         list_cur, list_peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
+        del rows_list
 
-        gc.collect()
         tracemalloc.start()
-        gen_bytes, gen_chars = make_gen_report()
+        rows_gen = (
+            f"s{i:05d} | Студент {i} | Попыток: {(i % 4) + 1} | Балл: {60 + (i % 41):.1f}"
+            for i in range(sample_size)
+        )
+        gen_bytes = sys.getsizeof(rows_gen)
+        _ = sum(len(line) for line in rows_gen)
         gen_cur, gen_peak = tracemalloc.get_traced_memory()
         tracemalloc.stop()
 
         return {
             "sample_size": sample_size,
-            "checksum_match": list_chars == gen_chars,
             "list_container_bytes": list_bytes,
             "list_current_kb": list_cur / 1024,
             "list_peak_kb": list_peak / 1024,

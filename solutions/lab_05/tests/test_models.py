@@ -13,18 +13,16 @@ def test_student_is_created():
     assert student.is_active is True
 
 
-@pytest.mark.parametrize(
-    "student_id, full_name, group",
-    [
+def test_student_rejects_invalid_fields():
+    bad_cases = [
         ("", "Анна Смирнова", "P3120"),
         ("s 001", "Анна Смирнова", "P3120"),
         ("s001", "   ", "P3120"),
         ("s001", "Анна Смирнова", ""),
-    ],
-)
-def test_student_rejects_invalid_fields(student_id, full_name, group):
-    with pytest.raises(ValidationError):
-        Student(student_id, full_name, group)
+    ]
+    for student_id, full_name, group in bad_cases:
+        with pytest.raises(ValidationError):
+            Student(student_id, full_name, group)
 
 
 def test_course_rejects_duplicate_student_id():
