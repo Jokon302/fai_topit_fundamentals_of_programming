@@ -72,7 +72,7 @@ python -m course_tracker data/custom_state.json
 ### Импорт, экспорт и сохранение
 - `import students <путь.csv>` - загрузка студентов из CSV (битые строки пропускаются и выводятся в отчете импорта).
 - `import submissions <путь.csv>` - загрузка попыток из CSV.
-- `export json <путь.json>` - выгрузка отчета и состояния в JSON.
+- `export json <путь.json>` - выгрузка отчета в JSON.
 - `export csv <путь.csv>` - выгрузка сводной таблицы студентов в CSV.
 - `save` - сразу сохранить состояние в JSON.
 
@@ -128,8 +128,7 @@ pytest
       "score": 87.5,
       "submitted_at": "2026-12-16T14:31:00",
       "comment": "Первая попытка",
-      "status": "accepted",
-      "max_score": 100.0
+      "status": "accepted"
     }
   ]
 }
@@ -150,16 +149,22 @@ pytest
 lab_05/
 ├── course_tracker/
 │   ├── __main__.py      # Точка входа python -m course_tracker
-│   ├── cli.py           # REPL, разбор аргументов, вызов сервиса
+│   ├── cli.py           # Консольный цикл, разбор аргументов, вызов сервиса
 │   ├── services.py      # Основная логика, отчеты, undo/snapshot, транзакции, замеры памяти
 │   ├── models.py        # Student, LaboratoryWork, Submission, Course
 │   ├── iterators.py     # SubmissionHistoryView / Iterator и ленивые генераторы
 │   ├── storage.py       # Атомарная запись через os.replace, JSON и CSV
 │   ├── decorators.py    # Логирование и декоратор @log_operation
 │   └── exceptions.py    # Исключения CourseTrackerError
-└── tests/
-    ├── test_models.py
-    └── test_services.py
+├── data/
+│   ├── students.csv
+│   └── submissions.csv
+├── tests/
+│   ├── test_models.py
+│   └── test_services.py
+├── README.md
+├── REPORT.md
+└── requirements.txt
 ```
 
 ## Известные ограничения

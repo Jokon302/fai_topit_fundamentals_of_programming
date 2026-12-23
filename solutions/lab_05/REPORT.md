@@ -59,7 +59,7 @@ classDiagram
 
     class SubmissionHistoryView {
         -_course: Course
-        -_student_id: str | None
+        -_student_id: str
         +__iter__() SubmissionHistoryIterator
     }
 
@@ -83,20 +83,12 @@ classDiagram
         +memory_profile() dict
     }
 
-    class CourseTrackerCLI {
-        -_service: CourseService
-        -_handlers: dict
-        +execute_line(line: str) str | None
-        +run() int
-    }
-
     Course "1" *-- "0..*" Student : хранит
     Course "1" *-- "0..*" LaboratoryWork : содержит
     Course "1" *-- "0..*" Submission : регистрирует
     SubmissionHistoryView --> Course : читает
     SubmissionHistoryView ..> SubmissionHistoryIterator : создает
     CourseService "1" *-- "1" Course : управляет
-    CourseTrackerCLI --> CourseService : вызывает
 ```
 
 ### Диаграмма зависимостей модулей
@@ -160,15 +152,15 @@ flowchart LR
     для каждого student в _course:
         subs = попытки(student.student_id)
         если subs пустой: продолжить
-        bests = [лучший_балл(student, lab) по всем lab, где есть сдачи]
+        bests = best_scores_by_lab(student.student_id)
         best_avg = сумма(bests) / длина(bests)
         mean_all = среднее(subs)
         добавить (student, best_avg, mean_all) в scored
     отсортировать scored по (-best_avg, -mean_all, student_id)
     вернуть первые limit пар (student, round(best_avg, 2))
 ```
-- **Время:** `O(S * (P + L) + S log S)`, где `S` - число студентов, `P` - число попыток, `L` - число работ.
-- **Память:** `O(S)` под список `scored`.
+- **Время:** `O(S * P + S log S)`, где `S` - число студентов, `P` - число попыток.
+- **Память:** `O(S + L)` под список `scored` и словарь лучших баллов по работам.
 
 ---
 
@@ -234,8 +226,8 @@ Exception
 
 ### Атомарное сохранение и транзакционный откат
 
-1. **Атомарная запись (`storage.atomic_write_text`):** текст сначала пишется во временный файл `.<name>.*.tmp` в той же папке, сбрасывается на диск через `flush()` и `os.fsync()`, и потом заменяет основной файл через `os.replace(tmp_path, path)`. Если запись оборвется на полпути, старый `state.json` не испортится.
-2. **Транзакция (`CourseService.transaction()`):** перед входом в блок `with` делает `backup = copy.deepcopy(self._course)`. Если внутри блока падает любое исключение, `self._course` сразу возвращается к `backup`. В `test_transaction_rolls_back_on_error_and_snapshot_is_independent` проверено, что при ошибке на втором действии (`score=250.0`) добавленный до этого студент `s099` тоже откатывается.
+1. **Атомарная запись (`storage._atomic_write`):** данные сначала пишутся во временный файл `.<name>.tmp` в той же папке, сбрасываются на диск через `flush()` и `os.fsync()`, и потом заменяют основной файл через `os.replace(tmp_path, path)`. Если запись оборвется на полпути, старый `state.json` не испортится.
+2. **Транзакция (`CourseService.transaction()`):** перед входом в блок `with` сохраняет `backup = copy.deepcopy(self._course)` и глубину стека отмены. Если внутри блока падает любое исключение, `self._course` и стек `undo` сразу возвращаются к исходному состоянию. В `test_transaction_rolls_back_on_error_and_snapshot_is_independent` проверено, что при ошибке на втором действии (`score=250.0`) добавленный до этого студент `s099` тоже откатывается.
 
 ---
 
@@ -254,7 +246,7 @@ Exception
 
 1. **Пропажа обратных слешей в путях Windows (`cli.py`):**
    - *Как проявился:* при передаче пути вида `C:\...\report.csv` стандартный `shlex.split()` в режиме `posix=True` считал `\` символом экранирования и просто вырезал его, из-за чего путь склеивался в одну строку без слешей.
-   - *Как исправил:* написал `split_command_line()` на `shlex.shlex(line, posix=False)` с `whitespace_split = True` и снятием внешних кавычек. После этого пути Windows с `\` и пробелами в кавычках начали разбираться нормально.
+   - *Как исправил:* написал `split_command_line()` на `shlex.split(line, posix=False)` со снятием внешних кавычек. После этого пути Windows с `\` и пробелами в кавычках начали разбираться нормально.
 2. **Жесткий максимум `/100` в отчете студента и общий путь лога (`services.py`, `cli.py`):**
    - *Как проявился:* в `report student` лучший результат всегда печатался как `/100`, даже если у лабораторной работы задан `max_score = 50`, а при запуске со своим файлом состояния лог все равно писался в `data/course_tracker.log`.
    - *Как исправил:* добавил в `student_report()` поле `best_overall_max` из фактического максимума выбранной работы, а в `main()` привязал лог-файл к папке `state_path.parent / "course_tracker.log"`.
